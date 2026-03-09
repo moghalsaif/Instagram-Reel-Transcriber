@@ -1,0 +1,705 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Instagram Reel Transcriber</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg: #0d0d0d;
+      --surface: #1a1a1a;
+      --surface2: #242424;
+      --surface3: #2c2c2c;
+      --border: #2e2e2e;
+      --text: #f0f0f0;
+      --muted: #888;
+      --grad-start: #833ab4;
+      --grad-mid: #c13584;
+      --grad-end: #fd1d1d;
+      --accent: #c13584;
+      --green: #4ade80;
+      --red: #f87171;
+      --radius: 12px;
+    }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 40px 16px 80px;
+    }
+
+    /* ── Header ── */
+    .header { text-align: center; margin-bottom: 36px; }
+    .logo {
+      width: 56px; height: 56px; border-radius: 14px;
+      background: linear-gradient(135deg, var(--grad-start), var(--grad-mid), var(--grad-end));
+      display: flex; align-items: center; justify-content: center;
+      margin: 0 auto 16px; font-size: 28px;
+    }
+    h1 {
+      font-size: 26px; font-weight: 700; letter-spacing: -0.5px;
+      background: linear-gradient(90deg, var(--grad-start), var(--grad-mid), var(--grad-end));
+      -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text;
+    }
+    .subtitle { color: var(--muted); margin-top: 6px; font-size: 14px; }
+
+    /* ── Card ── */
+    .card {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: var(--radius); padding: 28px;
+      width: 100%; max-width: 680px;
+    }
+
+    /* ── Tab bar ── */
+    .tab-bar {
+      display: flex; gap: 4px; margin-bottom: 24px;
+      background: var(--surface2); border-radius: 8px; padding: 4px;
+    }
+    .tab-btn {
+      flex: 1; padding: 9px 0; border: none; border-radius: 6px;
+      font-size: 14px; font-weight: 600; cursor: pointer;
+      background: transparent; color: var(--muted);
+      transition: background 0.2s, color 0.2s;
+    }
+    .tab-btn.active {
+      background: linear-gradient(135deg, var(--grad-start), var(--grad-mid), var(--grad-end));
+      color: #fff;
+    }
+
+    /* ── Shared input styles ── */
+    label.field-label {
+      display: block; font-size: 13px; font-weight: 600;
+      color: var(--muted); text-transform: uppercase;
+      letter-spacing: 0.5px; margin-bottom: 10px;
+    }
+    .input-row { display: flex; gap: 10px; }
+    input[type="url"] {
+      width: 100%;
+      background: var(--surface2); border: 1px solid var(--border);
+      border-radius: 8px; color: var(--text);
+      font-size: 15px; padding: 12px 14px; outline: none;
+      transition: border-color 0.2s; font-family: inherit;
+    }
+    input[type="url"]:focus { border-color: var(--accent); }
+    input::placeholder { color: var(--muted); }
+
+    /* ── Buttons ── */
+    .btn {
+      cursor: pointer; border: none; border-radius: 8px;
+      font-size: 14px; font-weight: 600; padding: 11px 20px;
+      transition: opacity 0.2s, transform 0.1s; white-space: nowrap;
+    }
+    .btn:active { transform: scale(0.97); }
+    .btn-primary {
+      background: linear-gradient(135deg, var(--grad-start), var(--grad-mid), var(--grad-end));
+      color: #fff;
+    }
+    .btn-primary:hover { opacity: 0.88; }
+    .btn-secondary {
+      background: var(--surface2); color: var(--text); border: 1px solid var(--border);
+    }
+    .btn-secondary:hover { background: var(--surface3); }
+    .btn:disabled { opacity: 0.4; cursor: not-allowed; transform: none; }
+    .btn-sm { font-size: 12px; padding: 6px 12px; }
+
+    /* ── Status / spinner ── */
+    .status-block { text-align: center; padding: 8px 0; }
+    .spinner {
+      width: 44px; height: 44px; border: 3px solid var(--border);
+      border-top-color: var(--accent); border-radius: 50%;
+      animation: spin 0.8s linear infinite; margin: 0 auto 18px;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .status-step { font-size: 15px; color: var(--text); font-weight: 500; margin-bottom: 6px; }
+    .status-sub { font-size: 13px; color: var(--muted); }
+
+    /* ── Single result ── */
+    .result-header {
+      display: flex; align-items: center; justify-content: space-between;
+      margin-bottom: 14px; flex-wrap: wrap; gap: 10px;
+    }
+    .result-title { font-size: 13px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.5px; }
+    .result-actions { display: flex; gap: 8px; align-items: center; }
+    .transcript-box {
+      background: var(--surface2); border: 1px solid var(--border); border-radius: 8px;
+      padding: 16px; font-size: 15px; line-height: 1.65; color: var(--text);
+      max-height: 340px; overflow-y: auto; white-space: pre-wrap; word-break: break-word;
+      scrollbar-width: thin; scrollbar-color: var(--border) transparent;
+    }
+    .transcript-box::-webkit-scrollbar { width: 6px; }
+    .transcript-box::-webkit-scrollbar-track { background: transparent; }
+    .transcript-box::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+
+    .copy-toast { font-size: 12px; color: var(--green); opacity: 0; transition: opacity 0.3s; }
+    .copy-toast.show { opacity: 1; }
+
+    /* ── Error block ── */
+    .error-block {
+      background: #2a1010; border: 1px solid #5c1f1f;
+      border-radius: 8px; padding: 16px 18px;
+    }
+    .error-title { font-size: 14px; font-weight: 700; color: var(--red); margin-bottom: 6px; }
+    .error-msg { font-size: 14px; color: #fca5a5; line-height: 1.5; }
+
+    /* ── Divider ── */
+    .divider { border: none; border-top: 1px solid var(--border); margin: 22px 0; }
+
+    /* ── Batch: URL list ── */
+    .url-list { display: flex; flex-direction: column; gap: 7px; margin-bottom: 14px; }
+    .url-row { display: flex; gap: 10px; align-items: center; }
+    .url-row input { flex: 1; }
+    .url-num {
+      flex-shrink: 0; width: 20px; text-align: right;
+      font-size: 12px; font-family: monospace; color: var(--muted);
+      user-select: none;
+    }
+    .batch-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+
+    /* ── Batch progress bar ── */
+    .progress-wrap { margin: 18px 0 4px; }
+    .progress-label {
+      display: flex; justify-content: space-between;
+      font-size: 13px; color: var(--muted); margin-bottom: 8px;
+    }
+    .progress-bar-bg {
+      height: 6px; background: var(--surface2);
+      border-radius: 3px; overflow: hidden;
+    }
+    .progress-bar-fill {
+      height: 100%; border-radius: 3px; transition: width 0.4s ease;
+      background: linear-gradient(90deg, var(--grad-start), var(--grad-mid), var(--grad-end));
+    }
+
+    /* ── Batch result rows ── */
+    .batch-rows { display: flex; flex-direction: column; gap: 10px; margin-top: 18px; }
+    .batch-row {
+      background: var(--surface2); border: 1px solid var(--border);
+      border-radius: 10px; overflow: hidden;
+    }
+    .batch-row-header {
+      display: flex; align-items: center; gap: 10px;
+      padding: 12px 14px; cursor: pointer; user-select: none;
+    }
+    .batch-row-header:hover { background: var(--surface3); }
+    .badge {
+      flex-shrink: 0; font-size: 11px; font-weight: 700;
+      padding: 3px 8px; border-radius: 20px; text-transform: uppercase;
+      letter-spacing: 0.4px;
+    }
+    .badge-queued    { background: #2a2a2a; color: var(--muted); }
+    .badge-downloading { background: #1a2a3a; color: #60a5fa; }
+    .badge-transcribing { background: #2a1a3a; color: #c084fc; }
+    .badge-done      { background: #0f2a1a; color: var(--green); }
+    .badge-error     { background: #2a0f0f; color: var(--red); }
+
+    .row-url {
+      flex: 1; font-size: 13px; color: var(--muted);
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .row-chevron { flex-shrink: 0; font-size: 11px; color: var(--muted); transition: transform 0.2s; }
+    .row-chevron.open { transform: rotate(180deg); }
+    .row-copy-btn { flex-shrink: 0; }
+
+    .batch-row-body { padding: 0 14px 14px; display: none; }
+    .batch-row-body.open { display: block; }
+    .batch-transcript {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
+      padding: 12px 14px; font-size: 14px; line-height: 1.65; color: var(--text);
+      max-height: 220px; overflow-y: auto; white-space: pre-wrap; word-break: break-word;
+      scrollbar-width: thin; scrollbar-color: var(--border) transparent;
+    }
+    .batch-transcript::-webkit-scrollbar { width: 6px; }
+    .batch-transcript::-webkit-scrollbar-track { background: transparent; }
+    .batch-transcript::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+    .batch-error-text { font-size: 13px; color: #fca5a5; padding: 4px 0; }
+
+    .batch-footer { display: flex; gap: 10px; margin-top: 18px; flex-wrap: wrap; align-items: center; }
+
+    /* ── Post Insights ── */
+    .insights-bar {
+      display: flex; gap: 20px; align-items: center;
+      padding: 12px 0; border-top: 1px solid var(--border); margin-top: 14px;
+      flex-wrap: wrap;
+    }
+    .insight-item { display: flex; align-items: center; gap: 6px; font-size: 14px; color: var(--muted); }
+    .insight-value { color: var(--text); font-weight: 700; }
+
+    .comments-toggle {
+      background: none; border: none; color: var(--muted); font-size: 13px;
+      cursor: pointer; padding: 0; display: flex; align-items: center; gap: 6px;
+      font-family: inherit;
+    }
+    .comments-toggle:hover { color: var(--text); }
+    .comments-list { margin-top: 10px; display: flex; flex-direction: column; gap: 8px; }
+    .comment-item {
+      background: var(--surface2); border: 1px solid var(--border);
+      border-radius: 8px; padding: 10px 12px;
+    }
+    .comment-author { font-size: 11px; font-weight: 700; color: var(--accent); margin-bottom: 4px; text-transform: uppercase; letter-spacing: 0.3px; }
+    .comment-text { font-size: 13px; line-height: 1.55; color: var(--text); word-break: break-word; }
+
+    /* ── Utilities ── */
+    .hidden { display: none !important; }
+
+    /* ── Footer ── */
+    footer { margin-top: 32px; font-size: 12px; color: var(--muted); text-align: center; }
+    footer a { color: var(--muted); text-decoration: underline; }
+  </style>
+</head>
+<body>
+
+  <div class="header">
+    <div class="logo">🎬</div>
+    <h1>Instagram Reel Transcriber</h1>
+    <p class="subtitle">Paste a Reel or post URL — get a full text transcript, locally &amp; free.</p>
+  </div>
+
+  <div class="card">
+
+    <!-- TAB BAR -->
+    <div class="tab-bar">
+      <button class="tab-btn active" id="tabSingle" onclick="switchTab('single')">Single</button>
+      <button class="tab-btn"        id="tabBatch"  onclick="switchTab('batch')">Batch</button>
+    </div>
+
+    <!-- ═══════════════════ SINGLE TAB ═══════════════════ -->
+    <div id="singleTab">
+
+      <!-- Input -->
+      <div id="s-input">
+        <label class="field-label" for="urlInput">Instagram URL</label>
+        <div class="input-row">
+          <input id="urlInput" type="url" placeholder="https://www.instagram.com/reel/…"
+                 autocomplete="off" spellcheck="false" />
+          <button class="btn btn-primary" onclick="singleStart()">Transcribe</button>
+        </div>
+      </div>
+
+      <!-- Status -->
+      <div id="s-status" class="status-block hidden">
+        <div class="spinner"></div>
+        <div class="status-step" id="s-statusMsg">Starting…</div>
+        <div class="status-sub"  id="s-statusSub">This may take a minute for longer videos</div>
+      </div>
+
+      <!-- Result -->
+      <div id="s-result" class="hidden">
+        <div class="result-header">
+          <span class="result-title">Transcript</span>
+          <div class="result-actions">
+            <button class="btn btn-secondary btn-sm" onclick="singleCopy()">Copy</button>
+            <span class="copy-toast" id="s-copyToast">Copied!</span>
+          </div>
+        </div>
+        <div class="transcript-box" id="s-transcript"></div>
+
+        <!-- Post Insights -->
+        <div id="s-insights" class="hidden">
+          <div class="insights-bar">
+            <div class="insight-item">❤️ <span class="insight-value" id="s-likes">—</span> likes</div>
+            <div class="insight-item">💬 <span class="insight-value" id="s-commentCount">—</span> comments</div>
+          </div>
+          <div id="s-commentsSection" class="hidden">
+            <button class="comments-toggle" onclick="toggleSingleComments()">
+              <span id="s-commentsChevron">▶</span>
+              <span id="s-commentsLabel">Show top comments</span>
+            </button>
+            <div class="comments-list hidden" id="s-commentsList"></div>
+          </div>
+        </div>
+
+        <hr class="divider" />
+        <button class="btn btn-secondary" onclick="singleReset()">Transcribe another</button>
+      </div>
+
+      <!-- Error -->
+      <div id="s-error" class="hidden">
+        <div class="error-block">
+          <div class="error-title">Something went wrong</div>
+          <div class="error-msg" id="s-errorMsg"></div>
+        </div>
+        <div style="margin-top:14px">
+          <button class="btn btn-secondary" onclick="singleReset()">Try again</button>
+        </div>
+      </div>
+
+    </div><!-- /singleTab -->
+
+    <!-- ═══════════════════ BATCH TAB ═══════════════════ -->
+    <div id="batchTab" class="hidden">
+
+      <!-- Input -->
+      <div id="b-input">
+        <label class="field-label">Instagram URLs <span style="font-weight:400;text-transform:none;letter-spacing:0">(fill as many as you need)</span></label>
+        <div class="url-list" id="b-url-list">
+          <div class="url-row"><span class="url-num">1</span><input type="url" class="b-url-field" placeholder="https://www.instagram.com/reel/..." autocomplete="off" spellcheck="false" /></div>
+          <div class="url-row"><span class="url-num">2</span><input type="url" class="b-url-field" placeholder="https://www.instagram.com/reel/..." autocomplete="off" spellcheck="false" /></div>
+          <div class="url-row"><span class="url-num">3</span><input type="url" class="b-url-field" placeholder="https://www.instagram.com/reel/..." autocomplete="off" spellcheck="false" /></div>
+          <div class="url-row"><span class="url-num">4</span><input type="url" class="b-url-field" placeholder="https://www.instagram.com/reel/..." autocomplete="off" spellcheck="false" /></div>
+          <div class="url-row"><span class="url-num">5</span><input type="url" class="b-url-field" placeholder="https://www.instagram.com/reel/..." autocomplete="off" spellcheck="false" /></div>
+          <div class="url-row"><span class="url-num">6</span><input type="url" class="b-url-field" placeholder="https://www.instagram.com/reel/..." autocomplete="off" spellcheck="false" /></div>
+          <div class="url-row"><span class="url-num">7</span><input type="url" class="b-url-field" placeholder="https://www.instagram.com/reel/..." autocomplete="off" spellcheck="false" /></div>
+          <div class="url-row"><span class="url-num">8</span><input type="url" class="b-url-field" placeholder="https://www.instagram.com/reel/..." autocomplete="off" spellcheck="false" /></div>
+          <div class="url-row"><span class="url-num">9</span><input type="url" class="b-url-field" placeholder="https://www.instagram.com/reel/..." autocomplete="off" spellcheck="false" /></div>
+          <div class="url-row"><span class="url-num">10</span><input type="url" class="b-url-field" placeholder="https://www.instagram.com/reel/..." autocomplete="off" spellcheck="false" /></div>
+        </div>
+        <div class="batch-actions">
+          <button class="btn btn-primary" onclick="batchStart()">Transcribe All</button>
+          <button class="btn btn-secondary" onclick="batchClear()">Clear All</button>
+        </div>
+        <div id="b-inputError" style="margin-top:10px;font-size:13px;color:var(--red);display:none"></div>
+      </div>
+
+      <!-- Progress + Results -->
+      <div id="b-results" class="hidden">
+        <div class="progress-wrap">
+          <div class="progress-label">
+            <span id="b-progLabel">0 / 0 done</span>
+            <span id="b-progStatus" style="color:var(--accent)">Running…</span>
+          </div>
+          <div class="progress-bar-bg">
+            <div class="progress-bar-fill" id="b-progressBar" style="width:0%"></div>
+          </div>
+        </div>
+
+        <div class="batch-rows" id="b-rows"></div>
+
+        <div class="batch-footer">
+          <button class="btn btn-secondary" id="b-copyAllBtn" onclick="batchCopyAll()" disabled>Copy All Transcripts</button>
+          <span class="copy-toast" id="b-copyAllToast">Copied!</span>
+          <button class="btn btn-secondary" onclick="batchReset()" style="margin-left:auto">Start over</button>
+        </div>
+      </div>
+
+    </div><!-- /batchTab -->
+
+  </div><!-- /card -->
+
+  <footer>
+    Runs fully on your machine &middot; Powered by
+    <a href="https://github.com/openai/whisper" target="_blank" rel="noopener noreferrer">Whisper</a> &amp;
+    <a href="https://github.com/yt-dlp/yt-dlp" target="_blank" rel="noopener noreferrer">yt-dlp</a>
+  </footer>
+
+<script>
+// ── Tab switching ────────────────────────────────────────────────────────────
+function switchTab(name) {
+  document.getElementById('singleTab').classList.toggle('hidden', name !== 'single');
+  document.getElementById('batchTab').classList.toggle('hidden',  name !== 'batch');
+  document.getElementById('tabSingle').classList.toggle('active', name === 'single');
+  document.getElementById('tabBatch').classList.toggle('active',  name === 'batch');
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+// SINGLE MODE
+// ════════════════════════════════════════════════════════════════════════════
+let singlePoll       = null;
+let singlePollErrors = 0;
+
+const S_SECTIONS = ['s-input', 's-status', 's-result', 's-error'];
+function sShow(id) { S_SECTIONS.forEach(s => document.getElementById(s).classList.toggle('hidden', s !== id)); }
+function sStatus(msg, sub) {
+  document.getElementById('s-statusMsg').textContent = msg;
+  if (sub !== undefined) document.getElementById('s-statusSub').textContent = sub;
+}
+function stopSinglePoll() { if (singlePoll) { clearInterval(singlePoll); singlePoll = null; } }
+
+async function singleStart() {
+  const url = document.getElementById('urlInput').value.trim();
+  if (!url) { document.getElementById('urlInput').focus(); return; }
+
+  singlePollErrors = 0;
+  sShow('s-status');
+  sStatus('Starting…', 'This may take a minute for longer videos');
+
+  let jobId;
+  try {
+    const res = await fetch('/transcribe', {
+      method: 'POST',
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({url}),
+    });
+    const data = await res.json();
+    if (!res.ok || data.error) { showSingleError(data.error || 'Failed to start.'); return; }
+    jobId = data.job_id;
+  } catch { showSingleError('Could not reach the server. Is Flask running?'); return; }
+
+  singlePoll = setInterval(() => pollSingle(jobId), 2000);
+}
+
+async function pollSingle(jobId) {
+  try {
+    const res  = await fetch(`/status/${jobId}`);
+    const data = await res.json();
+    singlePollErrors = 0;
+    if      (data.status === 'downloading')  sStatus('Downloading video…',    'Fetching audio & post insights from Instagram');
+    else if (data.status === 'transcribing') sStatus('Transcribing audio…',   'Running Whisper locally — this may take a minute');
+    else if (data.status === 'done')  { stopSinglePoll(); showSingleResult(data); }
+    else if (data.status === 'error') { stopSinglePoll(); showSingleError(data.message || 'Unknown error.'); }
+  } catch {
+    if (++singlePollErrors >= 3) { stopSinglePoll(); showSingleError('Lost connection to the server.'); }
+  }
+}
+
+function showSingleResult(data) {
+  document.getElementById('s-transcript').textContent = data.transcript || '(No transcript returned)';
+
+  const insightsEl      = document.getElementById('s-insights');
+  const likesEl         = document.getElementById('s-likes');
+  const commentCountEl  = document.getElementById('s-commentCount');
+  const commentsSec     = document.getElementById('s-commentsSection');
+  const commentsListEl  = document.getElementById('s-commentsList');
+  const commentsLabel   = document.getElementById('s-commentsLabel');
+
+  if (data.like_count != null || data.comment_count != null) {
+    insightsEl.classList.remove('hidden');
+    likesEl.textContent        = data.like_count        != null ? Number(data.like_count).toLocaleString()        : '—';
+    commentCountEl.textContent = data.comment_count     != null ? Number(data.comment_count).toLocaleString()     : '—';
+
+    if (data.comments && data.comments.length > 0) {
+      commentsSec.classList.remove('hidden');
+      const n = data.comments.length;
+      commentsLabel.textContent = `Show top ${n} comment${n !== 1 ? 's' : ''}`;
+      commentsListEl.innerHTML = data.comments.map(c =>
+        `<div class="comment-item">
+          <div class="comment-author">${esc(c.author || 'unknown')}</div>
+          <div class="comment-text">${esc(c.text)}</div>
+        </div>`
+      ).join('');
+    }
+  }
+
+  sShow('s-result');
+}
+
+function toggleSingleComments() {
+  const list  = document.getElementById('s-commentsList');
+  const chev  = document.getElementById('s-commentsChevron');
+  const open  = list.classList.toggle('hidden');   // toggle returns new state (true = hidden)
+  chev.textContent = open ? '▶' : '▼';
+}
+function showSingleError(msg) {
+  document.getElementById('s-errorMsg').textContent = msg;
+  sShow('s-error');
+}
+function singleCopy() {
+  const text = document.getElementById('s-transcript').textContent;
+  navigator.clipboard.writeText(text).then(() => {
+    const t = document.getElementById('s-copyToast');
+    t.classList.add('show'); setTimeout(() => t.classList.remove('show'), 2000);
+  });
+}
+function singleReset() {
+  stopSinglePoll();
+  singlePollErrors = 0;
+  document.getElementById('urlInput').value = '';
+  document.getElementById('s-insights').classList.add('hidden');
+  document.getElementById('s-commentsSection').classList.add('hidden');
+  document.getElementById('s-commentsList').classList.add('hidden');
+  document.getElementById('s-commentsChevron').textContent = '▶';
+  sShow('s-input');
+}
+
+document.getElementById('urlInput').addEventListener('keydown', e => {
+  if (e.key === 'Enter') singleStart();
+});
+
+// ════════════════════════════════════════════════════════════════════════════
+// BATCH MODE
+// ════════════════════════════════════════════════════════════════════════════
+let batchPoll       = null;
+let batchJobIds     = [];
+let batchPollErrors = 0;
+
+function stopBatchPoll() { if (batchPoll) { clearInterval(batchPoll); batchPoll = null; } }
+
+function batchClear() {
+  document.querySelectorAll('.b-url-field').forEach(f => f.value = '');
+}
+
+async function batchStart() {
+  const urls  = Array.from(document.querySelectorAll('.b-url-field'))
+                     .map(f => f.value.trim())
+                     .filter(Boolean);
+  const errEl = document.getElementById('b-inputError');
+
+  if (urls.length === 0) {
+    errEl.textContent = 'Please fill in at least one URL.'; errEl.style.display = 'block'; return;
+  }
+  errEl.style.display = 'none';
+
+  let batchId, jobIds;
+  try {
+    const res  = await fetch('/batch', {
+      method: 'POST',
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({urls}),
+    });
+    const data = await res.json();
+    if (!res.ok || data.error) { errEl.textContent = data.error || 'Failed to start batch.'; errEl.style.display='block'; return; }
+    batchId = data.batch_id;
+    jobIds  = data.job_ids;
+  } catch { errEl.textContent = 'Could not reach the server.'; errEl.style.display='block'; return; }
+
+  batchPollErrors = 0;
+  batchJobIds = jobIds;
+  buildBatchRows(urls, jobIds);
+
+  document.getElementById('b-input').classList.add('hidden');
+  document.getElementById('b-results').classList.remove('hidden');
+
+  batchPoll = setInterval(() => pollBatch(batchId), 2000);
+}
+
+function buildBatchRows(urls, jobIds) {
+  const container = document.getElementById('b-rows');
+  container.innerHTML = '';
+  urls.forEach((url, i) => {
+    const jid = jobIds[i];
+    const row = document.createElement('div');
+    row.className = 'batch-row';
+    row.id = `row-${jid}`;
+    row.innerHTML = `
+      <div class="batch-row-header" onclick="toggleRow('${jid}')">
+        <span class="badge badge-queued" id="badge-${jid}">Queued</span>
+        <span class="row-url" title="${esc(url)}">${esc(url)}</span>
+        <button class="btn btn-secondary btn-sm row-copy-btn hidden" id="copy-${jid}"
+                onclick="event.stopPropagation();rowCopy('${jid}')">Copy</button>
+        <span class="row-chevron" id="chev-${jid}">▼</span>
+      </div>
+      <div class="batch-row-body" id="body-${jid}">
+        <div class="batch-transcript" id="tx-${jid}"></div>
+        <div class="insights-bar hidden" id="ins-${jid}" style="border-top:1px solid var(--border);padding-top:10px;margin-top:10px"></div>
+      </div>`;
+    container.appendChild(row);
+  });
+  updateProgress(0, jobIds.length, false);
+}
+
+function esc(s) { return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+
+function toggleRow(jid) {
+  const body = document.getElementById(`body-${jid}`);
+  const chev = document.getElementById(`chev-${jid}`);
+  const open = body.classList.toggle('open');
+  chev.classList.toggle('open', open);
+}
+
+async function pollBatch(batchId) {
+  try {
+    const res  = await fetch(`/batch/${batchId}`);
+    const data = await res.json();
+    batchPollErrors = 0;
+
+    data.jobs.forEach(j => updateRow(j));
+
+    const terminal = new Set(['done','error']);
+    const doneCount = data.jobs.filter(j => terminal.has(j.status)).length;
+    const allDone   = doneCount === data.total;
+    updateProgress(doneCount, data.total, allDone);
+
+    if (allDone) {
+      stopBatchPoll();
+      const anyDone = data.jobs.some(j => j.status === 'done');
+      document.getElementById('b-copyAllBtn').disabled = !anyDone;
+    }
+  } catch {
+    if (++batchPollErrors >= 3) { stopBatchPoll(); }
+  }
+}
+
+function updateRow(j) {
+  const badge = document.getElementById(`badge-${j.job_id}`);
+  const txBox = document.getElementById(`tx-${j.job_id}`);
+  const copyBtn = document.getElementById(`copy-${j.job_id}`);
+  if (!badge) return;
+
+  const labels = { queued:'Queued', downloading:'Downloading', transcribing:'Transcribing', done:'Done', error:'Error' };
+  badge.textContent = labels[j.status] || j.status;
+  badge.className   = `badge badge-${j.status}`;
+
+  if (j.status === 'done') {
+    txBox.textContent = j.transcript || '(empty)';
+    copyBtn.classList.remove('hidden');
+
+    // Populate insights bar (likes + comment count)
+    const insEl = document.getElementById(`ins-${j.job_id}`);
+    if (insEl && (j.like_count != null || j.comment_count != null)) {
+      insEl.classList.remove('hidden');
+      const parts = [];
+      if (j.like_count     != null) parts.push(`<div class="insight-item">❤️ <span class="insight-value">${Number(j.like_count).toLocaleString()}</span> likes</div>`);
+      if (j.comment_count  != null) parts.push(`<div class="insight-item">💬 <span class="insight-value">${Number(j.comment_count).toLocaleString()}</span> comments</div>`);
+      insEl.innerHTML = parts.join('');
+    }
+
+    // auto-open the row on completion
+    const body = document.getElementById(`body-${j.job_id}`);
+    const chev = document.getElementById(`chev-${j.job_id}`);
+    if (!body.classList.contains('open')) { body.classList.add('open'); chev.classList.add('open'); }
+  } else if (j.status === 'error') {
+    txBox.innerHTML = `<span class="batch-error-text">${esc(j.message)}</span>`;
+  } else {
+    txBox.textContent = j.message || '';
+  }
+}
+
+function updateProgress(done, total, finished) {
+  const pct = total > 0 ? Math.round((done / total) * 100) : 0;
+  document.getElementById('b-progressBar').style.width = pct + '%';
+  document.getElementById('b-progLabel').textContent   = `${done} / ${total} done`;
+  document.getElementById('b-progStatus').textContent  = finished ? 'Complete' : 'Running…';
+  if (finished) document.getElementById('b-progStatus').style.color = 'var(--green)';
+}
+
+function rowCopy(jid) {
+  const text = document.getElementById(`tx-${jid}`).textContent;
+  const btn  = document.getElementById(`copy-${jid}`);
+  navigator.clipboard.writeText(text).then(() => {
+    const orig = btn.textContent;
+    btn.textContent = 'Copied!';
+    btn.disabled = true;
+    setTimeout(() => { btn.textContent = orig; btn.disabled = false; }, 1500);
+  }).catch(() => {});
+}
+
+function batchCopyAll() {
+  const parts = [];
+  batchJobIds.forEach(jid => {
+    const badge = document.getElementById(`badge-${jid}`);
+    const tx    = document.getElementById(`tx-${jid}`);
+    if (badge && badge.textContent === 'Done' && tx) {
+      const urlEl = document.querySelector(`#row-${jid} .row-url`);
+      const url   = urlEl ? urlEl.getAttribute('title') : '';
+      parts.push(`--- ${url} ---\n${tx.textContent}`);
+    }
+  });
+  if (!parts.length) return;
+  navigator.clipboard.writeText(parts.join('\n\n')).then(() => {
+    const t = document.getElementById('b-copyAllToast');
+    t.classList.add('show'); setTimeout(() => t.classList.remove('show'), 2000);
+  });
+}
+
+function batchReset() {
+  stopBatchPoll();
+  batchPollErrors = 0;
+  batchJobIds = [];
+  document.getElementById('b-rows').innerHTML = '';
+  document.querySelectorAll('.b-url-field').forEach(f => f.value = '');
+  document.getElementById('b-inputError').style.display = 'none';
+  document.getElementById('b-copyAllBtn').disabled = true;
+  document.getElementById('b-results').classList.add('hidden');
+  document.getElementById('b-input').classList.remove('hidden');
+  document.getElementById('b-progStatus').style.color = 'var(--accent)';
+}
+</script>
+
+</body>
+</html>
