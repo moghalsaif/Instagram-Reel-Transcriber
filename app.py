@@ -11,8 +11,10 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from flask import Flask, jsonify, render_template, request
+from flask_socketio import SocketIO, join_room
 
 app = Flask(__name__)
+socketio = SocketIO(app, cors_allowed_origins="*", async_mode="threading")
 
 # ── Security config ──────────────────────────────────────────────────────────
 app.config["MAX_CONTENT_LENGTH"] = 16 * 1024  # reject bodies larger than 16 KB
@@ -150,13 +152,27 @@ _AUDIO_EXTENSIONS = {".mp3", ".m4a", ".wav", ".ogg", ".opus", ".aac", ".flac", "
 _SKIP_EXTENSIONS  = {".json", ".part", ".ytdl", ".description", ".jpg", ".png", ".webp"}
 
 
+def _emit_job(job_id: str, payload: dict) -> None:
+    """Update the in-memory job state AND push the update over WebSocket."""
+    jobs[job_id].update(payload)
+    try:
+        socketio.emit(
+            "job_update",
+            {"job_id": job_id, **payload},
+            room=f"job:{job_id}",
+            namespace="/",
+        )
+    except Exception as emit_err:
+        log.warning("[%s] WebSocket emit failed (%s) — client will fall back to HTTP poll", job_id, emit_err)
+
+
 def transcribe_job(job_id: str, url: str) -> None:
     job_dir = DOWNLOADS_DIR / job_id
     job_dir.mkdir(parents=True, exist_ok=True)
 
     try:
         # --- Step 1: Download audio ---
-        jobs[job_id].update({"status": "downloading", "message": "Downloading video & fetching post insights..."})
+        _emit_job(job_id, {"status": "downloading", "message": "Downloading video & fetching post insights..."})
         log.info("[%s] Downloading: %s", job_id, url)
 
         try:
@@ -271,7 +287,7 @@ def transcribe_job(job_id: str, url: str) -> None:
                 log.warning("[%s] Could not parse info JSON: %s", job_id, exc)
 
         # --- Step 3: Silence pre-check (catches NaN-logits crash before it happens) ---
-        jobs[job_id].update({
+        _emit_job(job_id, {
             "status":  "transcribing",
             "message": "Transcribing audio (this may take a minute)...",
         })
@@ -318,7 +334,7 @@ def transcribe_job(job_id: str, url: str) -> None:
         log.info("[%s] Transcription complete (%d chars)", job_id, len(transcript))
 
         # --- Step 5: Done ---
-        jobs[job_id].update({
+        _emit_job(job_id, {
             "status":        "done",
             "message":       "Transcription complete.",
             "transcript":    transcript,
@@ -329,7 +345,7 @@ def transcribe_job(job_id: str, url: str) -> None:
 
     except Exception as exc:
         log.exception("[%s] Error during transcription", job_id)
-        jobs[job_id].update({"status": "error", "message": str(exc)})
+        _emit_job(job_id, {"status": "error", "message": str(exc)})
     finally:
         shutil.rmtree(job_dir, ignore_errors=True)
         log.info("[%s] Cleaned up %s", job_id, job_dir)
@@ -362,6 +378,106 @@ def _run_batch(batch_id: str, job_id_url_pairs: list[tuple[str, str]]) -> None:
 @app.route("/")
 def index():
     return render_template("index.html")
+
+
+# ── WebSocket events ───────────────────────────────────────────────────────────
+@socketio.on("subscribe")
+def on_subscribe(data):
+    room = (data or {}).get("room", "")
+    if room:
+        join_room(room)
+        log.debug("Client joined room %s", room)
+
+
+@app.route("/fetch-info", methods=["POST"])
+def fetch_info():
+    """Return lightweight post metadata (no audio download) using yt-dlp --dump-json."""
+    data = request.get_json(silent=True) or {}
+    url  = (data.get("url") or "").strip()
+
+    if not url:
+        return jsonify({"error": "No URL provided."}), 400
+    if not _is_instagram_url(url):
+        return jsonify({"error": "Please provide a valid Instagram URL."}), 400
+
+    try:
+        import yt_dlp  # noqa: F401
+    except ImportError:
+        return jsonify({"error": "yt-dlp is not installed. Run: pip install yt-dlp"}), 500
+
+    cmd = [
+        sys.executable, "-m", "yt_dlp",
+        "--dump-json",
+        "--no-playlist",
+        "--no-warnings",
+        "--quiet",
+    ]
+    if COOKIES_FILE.exists():
+        cmd += ["--cookies", str(COOKIES_FILE)]
+    cmd.append(url)
+
+    env = os.environ.copy()
+    env["PATH"] = os.pathsep.join(_EXTRA_PATHS) + os.pathsep + env.get("PATH", "")
+
+    try:
+        result = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=30)
+    except subprocess.TimeoutExpired:
+        return jsonify({"error": "Request timed out fetching post info."}), 504
+
+    if result.returncode != 0:
+        err = result.stderr.strip() or result.stdout.strip()
+        log.warning("fetch-info yt-dlp failed: %s", err[:200])
+        if "private" in err.lower() or "login" in err.lower() or "authentication" in err.lower():
+            return jsonify({"error": "This post is private or requires login."}), 403
+        if "HTTP Error 404" in err:
+            return jsonify({"error": "Post not found. Check the URL and try again."}), 404
+        if "HTTP Error 429" in err or "rate" in err.lower():
+            return jsonify({"error": "Instagram rate-limited the request. Try again in a moment."}), 429
+        return jsonify({"error": "Could not fetch post info. The post may be unavailable."}), 400
+
+    output = result.stdout.strip()
+    if not output:
+        return jsonify({"error": "No info returned from yt-dlp."}), 400
+
+    try:
+        info = json.loads(output.split("\n")[0])
+    except (json.JSONDecodeError, IndexError):
+        return jsonify({"error": "Could not parse post info."}), 500
+
+    # Format duration as m:ss
+    duration_str = None
+    raw_duration = info.get("duration")
+    if raw_duration:
+        try:
+            mins, secs = divmod(int(raw_duration), 60)
+            duration_str = f"{mins}:{secs:02d}"
+        except (ValueError, TypeError):
+            pass
+
+    # Format upload date
+    upload_date_str = None
+    raw_date = info.get("upload_date")
+    if raw_date and len(raw_date) == 8:
+        try:
+            from datetime import datetime as _dt
+            upload_date_str = _dt.strptime(raw_date, "%Y%m%d").strftime("%b %d, %Y")
+        except ValueError:
+            pass
+
+    description = (info.get("description") or "").strip()
+    title       = (info.get("title") or description or "").strip()
+
+    return jsonify({
+        "title":         title,
+        "uploader":      (info.get("uploader") or info.get("uploader_id") or "").strip(),
+        "description":   description,
+        "like_count":    info.get("like_count"),
+        "view_count":    info.get("view_count"),
+        "comment_count": info.get("comment_count"),
+        "thumbnail":     info.get("thumbnail") or "",
+        "duration":      duration_str,
+        "upload_date":   upload_date_str,
+    })
 
 
 @app.route("/transcribe", methods=["POST"])
@@ -471,4 +587,4 @@ if __name__ == "__main__":
     port  = int(os.environ.get("PORT", 5001))
     debug = os.environ.get("FLASK_DEBUG", "0") == "1"
     host  = os.environ.get("HOST", "127.0.0.1")
-    app.run(debug=debug, host=host, port=port)
+    socketio.run(app, debug=debug, host=host, port=port)

@@ -245,6 +245,98 @@
     .comment-author { font-size: 11px; font-weight: 700; color: var(--accent); margin-bottom: 4px; text-transform: uppercase; letter-spacing: 0.3px; }
     .comment-text { font-size: 13px; line-height: 1.55; color: var(--text); word-break: break-word; }
 
+    /* ── URL Preview Card ── */
+    .preview-card {
+      margin-top: 14px;
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow: hidden;
+      animation: fadeSlideIn 0.2s ease;
+    }
+    @keyframes fadeSlideIn {
+      from { opacity: 0; transform: translateY(-6px); }
+      to   { opacity: 1; transform: translateY(0); }
+    }
+    .preview-loading {
+      padding: 14px 16px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      color: var(--muted);
+      font-size: 13px;
+    }
+    .preview-spinner {
+      width: 15px; height: 15px;
+      border: 2px solid var(--border);
+      border-top-color: var(--accent);
+      border-radius: 50%;
+      animation: spin 0.8s linear infinite;
+      flex-shrink: 0;
+    }
+    .preview-body {
+      display: flex;
+      gap: 14px;
+      padding: 14px;
+      align-items: flex-start;
+    }
+    .preview-thumb {
+      flex-shrink: 0;
+      width: 76px; height: 76px;
+      border-radius: 8px;
+      object-fit: cover;
+      background: var(--surface3);
+    }
+    .preview-thumb-placeholder {
+      flex-shrink: 0;
+      width: 76px; height: 76px;
+      border-radius: 8px;
+      background: linear-gradient(135deg, var(--grad-start), var(--grad-mid), var(--grad-end));
+      display: flex; align-items: center; justify-content: center;
+      font-size: 28px;
+    }
+    .preview-info { flex: 1; min-width: 0; }
+    .preview-username {
+      font-size: 11px; font-weight: 700; color: var(--accent);
+      text-transform: uppercase; letter-spacing: 0.5px;
+      margin-bottom: 5px;
+    }
+    .preview-title {
+      font-size: 14px; font-weight: 600; color: var(--text);
+      margin-bottom: 5px;
+      display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+      overflow: hidden; line-height: 1.4;
+    }
+    .preview-caption {
+      font-size: 13px; color: var(--muted); line-height: 1.45;
+      display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+    .preview-caption.expanded {
+      display: block;
+      -webkit-line-clamp: unset;
+    }
+    .preview-desc-toggle {
+      background: none; border: none; padding: 0;
+      font-size: 12px; color: var(--accent); cursor: pointer;
+      font-family: inherit; margin-top: 4px;
+      display: inline-block;
+    }
+    .preview-desc-toggle:hover { text-decoration: underline; }
+    .preview-stats {
+      display: flex; flex-wrap: wrap; gap: 14px;
+      font-size: 12px; color: var(--muted);
+      border-top: 1px solid var(--border);
+      padding: 10px 14px;
+    }
+    .preview-stat { display: flex; align-items: center; gap: 4px; }
+    .preview-stat-val { color: var(--text); font-weight: 600; }
+    .preview-err {
+      padding: 11px 14px;
+      font-size: 13px;
+      color: #fca5a5;
+    }
+
     /* ── Utilities ── */
     .hidden { display: none !important; }
 
@@ -280,6 +372,8 @@
                  autocomplete="off" spellcheck="false" />
           <button class="btn btn-primary" onclick="singleStart()">Transcribe</button>
         </div>
+        <!-- Post preview (auto-populated on URL input) -->
+        <div id="s-preview" class="hidden"></div>
       </div>
 
       <!-- Status -->
@@ -295,27 +389,16 @@
           <span class="result-title">Transcript</span>
           <div class="result-actions">
             <button class="btn btn-secondary btn-sm" onclick="singleCopy()">Copy</button>
+            <button class="btn btn-secondary btn-sm" id="s-translateBtn" onclick="singleTranslate()">Translate</button>
             <span class="copy-toast" id="s-copyToast">Copied!</span>
           </div>
         </div>
         <div class="transcript-box" id="s-transcript"></div>
 
-        <!-- Post Insights -->
-        <div id="s-insights" class="hidden">
-          <div class="insights-bar">
-            <div class="insight-item">❤️ <span class="insight-value" id="s-likes">—</span> likes</div>
-            <div class="insight-item">💬 <span class="insight-value" id="s-commentCount">—</span> comments</div>
-          </div>
-          <div id="s-commentsSection" class="hidden">
-            <button class="comments-toggle" onclick="toggleSingleComments()">
-              <span id="s-commentsChevron">▶</span>
-              <span id="s-commentsLabel">Show top comments</span>
-            </button>
-            <div class="comments-list hidden" id="s-commentsList"></div>
-          </div>
-        </div>
-
         <hr class="divider" />
+        <!-- Post metadata mirrored from the pre-transcription preview -->
+        <div id="s-result-preview"></div>
+        <hr class="divider" id="s-result-preview-divider" style="display:none" />
         <button class="btn btn-secondary" onclick="singleReset()">Transcribe another</button>
       </div>
 
@@ -388,7 +471,89 @@
     <a href="https://github.com/yt-dlp/yt-dlp" target="_blank" rel="noopener noreferrer">yt-dlp</a>
   </footer>
 
+<script src="https://cdn.socket.io/4.7.5/socket.io.min.js" crossorigin="anonymous"></script>
 <script>
+// ── Socket.IO ──────────────────────────────────────────────────────────────
+const socket = io();
+
+// Fallback: if a WS event is missed, poll HTTP once after this delay (ms)
+const _WS_FALLBACK_MS = 6000;
+let   _wsFallbackTimer = null;
+
+function _clearFallback() { clearTimeout(_wsFallbackTimer); _wsFallbackTimer = null; }
+
+async function _httpFallbackPoll(jobId) {
+  // Only act if this job is still active
+  if (!jobId) return;
+  try {
+    const res  = await fetch(`/status/${jobId}`);
+    const data = await res.json();
+    if (data.job_id === undefined) data.job_id = jobId;
+    // Re-use the same handler so results are shown correctly
+    socket.emit = socket.emit; // no-op just to mark reference
+    if      (data.status === 'done')  { _clearFallback(); if (currentSingleJobId === jobId) { currentSingleJobId = null; showSingleResult(data); } }
+    else if (data.status === 'error') { _clearFallback(); if (currentSingleJobId === jobId) { currentSingleJobId = null; showSingleError(data.message || 'Unknown error.'); } }
+    else {
+      // Still in progress — reschedule
+      _wsFallbackTimer = setTimeout(() => _httpFallbackPoll(jobId), _WS_FALLBACK_MS);
+    }
+  } catch { /* server unreachable — let it retry */ 
+    _wsFallbackTimer = setTimeout(() => _httpFallbackPoll(jobId), _WS_FALLBACK_MS * 2);
+  }
+}
+
+socket.on('disconnect', () => {
+  _clearFallback();
+  if (currentSingleJobId) {
+    // Start HTTP fallback polling while disconnected
+    _wsFallbackTimer = setTimeout(() => _httpFallbackPoll(currentSingleJobId), _WS_FALLBACK_MS);
+  }
+});
+
+socket.on('connect', () => {
+  // Re-subscribe to any active jobs after reconnect
+  if (currentSingleJobId) {
+    socket.emit('subscribe', { room: 'job:' + currentSingleJobId });
+  }
+  batchJobSet.forEach(jid => socket.emit('subscribe', { room: 'job:' + jid }));
+});
+
+socket.on('job_update', data => {
+  const jid = data.job_id;
+
+  // Single mode
+  if (jid && jid === currentSingleJobId) {
+    _clearFallback();
+    if      (data.status === 'downloading')  sStatus('Downloading video…',   'Fetching audio & post insights from Instagram');
+    else if (data.status === 'transcribing') {
+      sStatus('Transcribing audio…',  'Running Whisper locally — this may take a minute');
+      // Start fallback in case WS event is dropped during transcription
+      _clearFallback();
+      _wsFallbackTimer = setTimeout(() => _httpFallbackPoll(jid), _WS_FALLBACK_MS);
+    }
+    else if (data.status === 'done')  { currentSingleJobId = null; showSingleResult(data); }
+    else if (data.status === 'error') { currentSingleJobId = null; showSingleError(data.message || 'Unknown error.'); }
+    return;
+  }
+
+  // Batch mode
+  if (jid && batchJobSet.has(jid)) {
+    updateRow(data);
+    if (data.status === 'done' || data.status === 'error') {
+      batchTerminalCount++;
+      const allDone = batchTerminalCount >= batchTotal;
+      updateProgress(batchTerminalCount, batchTotal, allDone);
+      if (allDone) {
+        const anyDone = [...batchJobSet].some(id => {
+          const badge = document.getElementById('badge-' + id);
+          return badge && badge.textContent === 'Done';
+        });
+        document.getElementById('b-copyAllBtn').disabled = !anyDone;
+      }
+    }
+  }
+});
+
 // ── Tab switching ────────────────────────────────────────────────────────────
 function switchTab(name) {
   document.getElementById('singleTab').classList.toggle('hidden', name !== 'single');
@@ -400,8 +565,7 @@ function switchTab(name) {
 // ════════════════════════════════════════════════════════════════════════════
 // SINGLE MODE
 // ════════════════════════════════════════════════════════════════════════════
-let singlePoll       = null;
-let singlePollErrors = 0;
+let currentSingleJobId = null;
 
 const S_SECTIONS = ['s-input', 's-status', 's-result', 's-error'];
 function sShow(id) { S_SECTIONS.forEach(s => document.getElementById(s).classList.toggle('hidden', s !== id)); }
@@ -409,15 +573,158 @@ function sStatus(msg, sub) {
   document.getElementById('s-statusMsg').textContent = msg;
   if (sub !== undefined) document.getElementById('s-statusSub').textContent = sub;
 }
-function stopSinglePoll() { if (singlePoll) { clearInterval(singlePoll); singlePoll = null; } }
+function stopSinglePoll() { currentSingleJobId = null; _clearFallback(); }
+
+// ── URL Preview ──────────────────────────────────────────────────────────────
+let _previewDebounce = null;
+let _lastPreviewUrl  = '';
+
+// ── Preview cache (localStorage) ─────────────────────────────────────────────
+const _CACHE_PREFIX = 'igrt_preview_';
+const _CACHE_TTL    = 24 * 60 * 60 * 1000; // 24 hours in ms
+
+function _cacheKey(url) { return _CACHE_PREFIX + url; }
+
+function _cacheGet(url) {
+  try {
+    const raw = localStorage.getItem(_cacheKey(url));
+    if (!raw) return null;
+    const entry = JSON.parse(raw);
+    if (Date.now() - entry.ts > _CACHE_TTL) { localStorage.removeItem(_cacheKey(url)); return null; }
+    return entry.data;
+  } catch { return null; }
+}
+
+function _cacheSet(url, data) {
+  try { localStorage.setItem(_cacheKey(url), JSON.stringify({ ts: Date.now(), data })); } catch { /* storage full */ }
+}
+
+function _cacheClear(url) {
+  try { if (url) localStorage.removeItem(_cacheKey(url)); } catch { }
+}
+
+function _isInstagramUrl(url) {
+  try {
+    const h = new URL(url).hostname.toLowerCase();
+    return ['instagram.com','www.instagram.com','instagr.am','www.instagr.am'].includes(h);
+  } catch { return false; }
+}
+
+function hidePreview() {
+  const el = document.getElementById('s-preview');
+  el.classList.add('hidden');
+  el.innerHTML = '';
+  // clear cache entry for the URL that was showing, then forget it
+  _cacheClear(_lastPreviewUrl);
+  _lastPreviewUrl = '';
+}
+
+function _togglePreviewCaption() {
+  const cap = document.getElementById('s-preview-caption');
+  const btn = document.getElementById('s-preview-desc-toggle');
+  if (!cap || !btn) return;
+  const expanded = cap.classList.toggle('expanded');
+  btn.textContent = expanded ? 'Show less' : 'View full description';
+}
+
+function _schedulePreview(url) {
+  clearTimeout(_previewDebounce);
+  if (!url || !_isInstagramUrl(url)) {
+    // entering a different (non-IG) value clears the previous cache entry
+    if (_lastPreviewUrl && url !== _lastPreviewUrl) _cacheClear(_lastPreviewUrl);
+    hidePreview();
+    return;
+  }
+  // if the URL changed from the last one, evict the old cache entry
+  if (_lastPreviewUrl && url !== _lastPreviewUrl) _cacheClear(_lastPreviewUrl);
+  _previewDebounce = setTimeout(() => _fetchPreview(url), 750);
+}
+
+async function _fetchPreview(url) {
+  if (url === _lastPreviewUrl) return;
+  _lastPreviewUrl = url;
+
+  // Check localStorage cache first
+  const cached = _cacheGet(url);
+  if (cached) { _showPreviewResult(cached); return; }
+
+  // Show loading state
+  const el = document.getElementById('s-preview');
+  el.innerHTML = '<div class="preview-card"><div class="preview-loading"><div class="preview-spinner"></div>Fetching post info…</div></div>';
+  el.classList.remove('hidden');
+
+  try {
+    const res  = await fetch('/fetch-info', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url }),
+    });
+    const data = await res.json();
+    if (data.error) { _showPreviewError(data.error); return; }
+    _cacheSet(url, data);
+    _showPreviewResult(data);
+  } catch {
+    _showPreviewError('Could not fetch post info. Is the server running?');
+  }
+}
+
+function _showPreviewError(msg) {
+  const el = document.getElementById('s-preview');
+  el.innerHTML = `<div class="preview-card"><div class="preview-err">⚠️ ${esc(msg)}</div></div>`;
+  el.classList.remove('hidden');
+}
+
+function _showPreviewResult(d) {
+  const thumbHtml = d.thumbnail
+    ? `<img class="preview-thumb" src="${esc(d.thumbnail)}" alt="" onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'preview-thumb-placeholder',textContent:'🎬'}))" />`
+    : `<div class="preview-thumb-placeholder">🎬</div>`;
+
+  const usernameHtml = d.uploader
+    ? `<div class="preview-username">@${esc(d.uploader)}</div>` : '';
+
+  const titleHtml = d.title
+    ? `<div class="preview-title">${esc(d.title)}</div>` : '';
+
+  const captionText = (d.description && d.description !== d.title) ? d.description : '';
+  // Only show toggle if description is long enough to be clamped (~120 chars or contains newlines)
+  const needsToggle = captionText && (captionText.length > 120 || captionText.includes('\n'));
+  const captionHtml = captionText
+    ? `<div class="preview-caption" id="s-preview-caption">${esc(captionText)}</div>
+       ${needsToggle ? `<button class="preview-desc-toggle" id="s-preview-desc-toggle" onclick="_togglePreviewCaption()">View full description</button>` : ''}` : '';
+
+  const stats = [];
+  if (d.duration)           stats.push(`<div class="preview-stat">⏱ <span class="preview-stat-val">${esc(d.duration)}</span></div>`);
+  if (d.view_count    != null) stats.push(`<div class="preview-stat">👁 <span class="preview-stat-val">${Number(d.view_count).toLocaleString()}</span> views</div>`);
+  if (d.like_count    != null) stats.push(`<div class="preview-stat">❤️ <span class="preview-stat-val">${Number(d.like_count).toLocaleString()}</span> likes</div>`);
+  if (d.comment_count != null) stats.push(`<div class="preview-stat">💬 <span class="preview-stat-val">${Number(d.comment_count).toLocaleString()}</span> comments</div>`);
+  if (d.upload_date)        stats.push(`<div class="preview-stat">📅 <span class="preview-stat-val">${esc(d.upload_date)}</span></div>`);
+  const statsHtml = stats.length ? `<div class="preview-stats">${stats.join('')}</div>` : '';
+
+  const el = document.getElementById('s-preview');
+  el.innerHTML = `
+    <div class="preview-card">
+      <div class="preview-body">
+        ${thumbHtml}
+        <div class="preview-info">
+          ${usernameHtml}
+          ${titleHtml}
+          ${captionHtml}
+        </div>
+      </div>
+      ${statsHtml}
+    </div>`;
+  el.classList.remove('hidden');
+}
 
 async function singleStart() {
   const url = document.getElementById('urlInput').value.trim();
   if (!url) { document.getElementById('urlInput').focus(); return; }
 
-  singlePollErrors = 0;
+  // Cancel any previous job tracking and pending preview fetch
+  currentSingleJobId = null;
+  clearTimeout(_previewDebounce);
   sShow('s-status');
-  sStatus('Starting…', 'This may take a minute for longer videos');
+  sStatus('Starting\u2026', 'This may take a minute for longer videos');
 
   let jobId;
   try {
@@ -431,21 +738,8 @@ async function singleStart() {
     jobId = data.job_id;
   } catch { showSingleError('Could not reach the server. Is Flask running?'); return; }
 
-  singlePoll = setInterval(() => pollSingle(jobId), 2000);
-}
-
-async function pollSingle(jobId) {
-  try {
-    const res  = await fetch(`/status/${jobId}`);
-    const data = await res.json();
-    singlePollErrors = 0;
-    if      (data.status === 'downloading')  sStatus('Downloading video…',    'Fetching audio & post insights from Instagram');
-    else if (data.status === 'transcribing') sStatus('Transcribing audio…',   'Running Whisper locally — this may take a minute');
-    else if (data.status === 'done')  { stopSinglePoll(); showSingleResult(data); }
-    else if (data.status === 'error') { stopSinglePoll(); showSingleError(data.message || 'Unknown error.'); }
-  } catch {
-    if (++singlePollErrors >= 3) { stopSinglePoll(); showSingleError('Lost connection to the server.'); }
-  }
+  currentSingleJobId = jobId;
+  socket.emit('subscribe', { room: 'job:' + jobId });
 }
 
 function showSingleResult(data) {
@@ -476,6 +770,15 @@ function showSingleResult(data) {
     }
   }
 
+  // Mirror the pre-transcription preview card into the result section
+  const srcPreview  = document.getElementById('s-preview');
+  const destPreview = document.getElementById('s-result-preview');
+  const divider     = document.getElementById('s-result-preview-divider');
+  if (destPreview && srcPreview && srcPreview.innerHTML.trim()) {
+    destPreview.innerHTML = srcPreview.innerHTML;
+    if (divider) divider.style.display = '';
+  }
+
   sShow('s-result');
 }
 
@@ -489,6 +792,13 @@ function showSingleError(msg) {
   document.getElementById('s-errorMsg').textContent = msg;
   sShow('s-error');
 }
+function singleTranslate() {
+  const text = document.getElementById('s-transcript').textContent.trim();
+  if (!text) return;
+  const url = 'https://translate.google.com/?sl=auto&tl=en&op=translate&text=' + encodeURIComponent(text);
+  window.open(url, '_blank', 'noopener,noreferrer');
+}
+
 function singleCopy() {
   const text = document.getElementById('s-transcript').textContent;
   navigator.clipboard.writeText(text).then(() => {
@@ -504,21 +814,38 @@ function singleReset() {
   document.getElementById('s-commentsSection').classList.add('hidden');
   document.getElementById('s-commentsList').classList.add('hidden');
   document.getElementById('s-commentsChevron').textContent = '▶';
+  // clear cache for current URL, then wipe the preview
+  _cacheClear(_lastPreviewUrl);
+  _lastPreviewUrl = '';
+  const el = document.getElementById('s-preview');
+  el.classList.add('hidden'); el.innerHTML = '';
+  const destPreview = document.getElementById('s-result-preview');
+  if (destPreview) destPreview.innerHTML = '';
+  const divider = document.getElementById('s-result-preview-divider');
+  if (divider) divider.style.display = 'none';
   sShow('s-input');
 }
 
 document.getElementById('urlInput').addEventListener('keydown', e => {
   if (e.key === 'Enter') singleStart();
 });
+document.getElementById('urlInput').addEventListener('input', e => {
+  _schedulePreview(e.target.value.trim());
+});
+document.getElementById('urlInput').addEventListener('paste', () => {
+  // value not yet updated on paste; read after a tick
+  setTimeout(() => _schedulePreview(document.getElementById('urlInput').value.trim()), 0);
+});
 
 // ════════════════════════════════════════════════════════════════════════════
 // BATCH MODE
 // ════════════════════════════════════════════════════════════════════════════
-let batchPoll       = null;
-let batchJobIds     = [];
-let batchPollErrors = 0;
+let batchJobIds        = [];
+let batchJobSet        = new Set();
+let batchTotal         = 0;
+let batchTerminalCount = 0;
 
-function stopBatchPoll() { if (batchPoll) { clearInterval(batchPoll); batchPoll = null; } }
+function stopBatchPoll() { /* WebSocket-based: nothing to clear */ }
 
 function batchClear() {
   document.querySelectorAll('.b-url-field').forEach(f => f.value = '');
@@ -548,14 +875,18 @@ async function batchStart() {
     jobIds  = data.job_ids;
   } catch { errEl.textContent = 'Could not reach the server.'; errEl.style.display='block'; return; }
 
-  batchPollErrors = 0;
-  batchJobIds = jobIds;
+  batchJobIds        = jobIds;
+  batchJobSet        = new Set(jobIds);
+  batchTotal         = jobIds.length;
+  batchTerminalCount = 0;
   buildBatchRows(urls, jobIds);
 
   document.getElementById('b-input').classList.add('hidden');
   document.getElementById('b-results').classList.remove('hidden');
 
-  batchPoll = setInterval(() => pollBatch(batchId), 2000);
+  // Subscribe to each job's WebSocket room
+  jobIds.forEach(jid => socket.emit('subscribe', { room: 'job:' + jid }));
+  updateProgress(0, batchTotal, false);
 }
 
 function buildBatchRows(urls, jobIds) {
@@ -590,29 +921,6 @@ function toggleRow(jid) {
   const chev = document.getElementById(`chev-${jid}`);
   const open = body.classList.toggle('open');
   chev.classList.toggle('open', open);
-}
-
-async function pollBatch(batchId) {
-  try {
-    const res  = await fetch(`/batch/${batchId}`);
-    const data = await res.json();
-    batchPollErrors = 0;
-
-    data.jobs.forEach(j => updateRow(j));
-
-    const terminal = new Set(['done','error']);
-    const doneCount = data.jobs.filter(j => terminal.has(j.status)).length;
-    const allDone   = doneCount === data.total;
-    updateProgress(doneCount, data.total, allDone);
-
-    if (allDone) {
-      stopBatchPoll();
-      const anyDone = data.jobs.some(j => j.status === 'done');
-      document.getElementById('b-copyAllBtn').disabled = !anyDone;
-    }
-  } catch {
-    if (++batchPollErrors >= 3) { stopBatchPoll(); }
-  }
 }
 
 function updateRow(j) {
@@ -689,8 +997,10 @@ function batchCopyAll() {
 
 function batchReset() {
   stopBatchPoll();
-  batchPollErrors = 0;
-  batchJobIds = [];
+  batchJobIds        = [];
+  batchJobSet        = new Set();
+  batchTotal         = 0;
+  batchTerminalCount = 0;
   document.getElementById('b-rows').innerHTML = '';
   document.querySelectorAll('.b-url-field').forEach(f => f.value = '');
   document.getElementById('b-inputError').style.display = 'none';
