@@ -752,12 +752,12 @@ function showSingleResult(data) {
   const commentsListEl  = document.getElementById('s-commentsList');
   const commentsLabel   = document.getElementById('s-commentsLabel');
 
-  if (data.like_count != null || data.comment_count != null) {
+  if (insightsEl && likesEl && commentCountEl && (data.like_count != null || data.comment_count != null)) {
     insightsEl.classList.remove('hidden');
     likesEl.textContent        = data.like_count        != null ? Number(data.like_count).toLocaleString()        : '—';
     commentCountEl.textContent = data.comment_count     != null ? Number(data.comment_count).toLocaleString()     : '—';
 
-    if (data.comments && data.comments.length > 0) {
+    if (commentsSec && commentsListEl && commentsLabel && data.comments && data.comments.length > 0) {
       commentsSec.classList.remove('hidden');
       const n = data.comments.length;
       commentsLabel.textContent = `Show top ${n} comment${n !== 1 ? 's' : ''}`;
@@ -810,10 +810,14 @@ function singleReset() {
   stopSinglePoll();
   singlePollErrors = 0;
   document.getElementById('urlInput').value = '';
-  document.getElementById('s-insights').classList.add('hidden');
-  document.getElementById('s-commentsSection').classList.add('hidden');
-  document.getElementById('s-commentsList').classList.add('hidden');
-  document.getElementById('s-commentsChevron').textContent = '▶';
+  const insightsEl = document.getElementById('s-insights');
+  const commentsSectionEl = document.getElementById('s-commentsSection');
+  const commentsListEl = document.getElementById('s-commentsList');
+  const commentsChevronEl = document.getElementById('s-commentsChevron');
+  if (insightsEl) insightsEl.classList.add('hidden');
+  if (commentsSectionEl) commentsSectionEl.classList.add('hidden');
+  if (commentsListEl) commentsListEl.classList.add('hidden');
+  if (commentsChevronEl) commentsChevronEl.textContent = '▶';
   // clear cache for current URL, then wipe the preview
   _cacheClear(_lastPreviewUrl);
   _lastPreviewUrl = '';
